@@ -1,14 +1,38 @@
 package com.openai.core
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
 internal class PhantomReachableTest {
+
+    @Test
+    fun garbageCollectionShutsDownWrappedExecutor() {
+        assumeTrue(
+            runCatching { Class.forName("java.lang.ref.Cleaner") }.isSuccess,
+            "Cleaner is unavailable before Java 9",
+        )
+        val delegate = Executors.newSingleThreadExecutor()
+        try {
+            // Keep the delegate reachable so only the wrapper can trigger shutdown.
+            PhantomReachableExecutorService(delegate)
+
+            val deadline = System.nanoTime() + SECONDS.toNanos(5)
+            while (System.nanoTime() < deadline) {
+                System.gc()
+                if (delegate.awaitTermination(20, MILLISECONDS)) return
+            }
+            assertThat(delegate.isShutdown).isTrue()
+        } finally {
+            delegate.shutdownNow()
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
